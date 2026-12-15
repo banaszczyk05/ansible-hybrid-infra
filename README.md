@@ -8,7 +8,7 @@ Infrastructure as Code (IaC) lab automating Linux (AdGuard Home, LVM, backups) a
 * **CPU:** 12th Gen Intel Core i7-12650H (16 threads, Intel VT-x enabled)
 * **RAM:** 16 GB
 * **Storage:** 512 GB NVMe SSD
-* **Hypervisor:** VMware Workstation *(thin-provisioned virtual disks, shared NAT network)*
+* **Hypervisor:** VMware Workstation
 * **Development Tools:** Visual Studio Code, Git
 
 ## Lab Topology & Virtual Machines
