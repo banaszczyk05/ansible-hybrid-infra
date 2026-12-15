@@ -15,16 +15,16 @@ Infrastructure as Code (IaC) lab automating Linux (AdGuard Home, LVM, backups) a
 
 | VM Name | Role | Operating System | Allocated Resources | Extra Storage |
 | :--- | :--- | :--- | :--- | :--- |
-| `Ansible_Banaszczyk` | Control node (Ansible + Semaphore UI) | Debian 13 / Ubuntu Server | 2 vCPU, 1.5 GB RAM, 20 GB | — |
-| `AGH_Banaszczyk` | DNS / Ad-blocking server | Debian 13 / Ubuntu Server | 2 vCPU, 1 GB RAM, 15 GB | 2× 20 GB (LVM RAID1) |
-| `WINSRV_Banaszczyk` | File & storage server | Windows Server 2025 (Desktop Experience) | 2 vCPU, 3.5 GB RAM, 40 GB | 2× 20 GB SSD + 2× 20 GB HDD |
-| `Win11_Banaszczyk` | Verification client | Windows 11 | 2 vCPU, 4 GB RAM, 45 GB | — |
-| `Linux_Test` | Update & backup restore testing | Debian 13 / Ubuntu Server (Linked Clone) | 1 vCPU, 1 GB RAM | — |
+| `Ansible_Banaszczyk` | Control node (Ansible + Semaphore UI) | Debian 13 (Minimal, CLI) | 2 vCPU, 1 GB RAM, 15 GB | — |
+| `AGH_Banaszczyk` | DNS / Ad-blocking server | Debian 13 (Minimal, CLI) | 1 vCPU, 768 MB RAM, 10 GB | 2× 20 GB (LVM RAID1) |
+| `WINSRV_Banaszczyk` | File & storage server | Windows Server 2025 (Server Core) | 2 vCPU, 2 GB RAM, 25 GB | 2× 20 GB SSD + 2× 20 GB HDD |
+| `Win11_Banaszczyk` | Verification client | Windows 11 Enterprise LTSC 2024 | 2 vCPU, 3 GB RAM, 35 GB | — |
+| `Linux_Test` | Update & backup restore testing | Debian 13 (Minimal, CLI – Linked Clone) | 1 vCPU, 512 MB RAM | — |
 
 ## Software Stack
 
 * **Automation & Orchestration:** Ansible (latest stable), Semaphore UI (scheduling & failure notifications)
 * **Transport & Remote Access:** OpenSSH (key-based / SSH authentication for both Linux and Windows Server targets)
-* **Linux Target Stack (`AGH`):** AdGuard Home, LVM (`adg_vg` / `adg_lv`, RAID1, `ext4` mounted at `/adguardhome`), host firewall (`ufw` / `nftables`), `apt`
-* **Windows Target Stack (`WINSRV`):** Storage Spaces with Storage Tiers (SSD/HDD mirrored virtual disk formatted as ReFS `F:`), SMB file sharing, Windows Registry policy, package management via `winget` / `Chocolatey` (7-Zip, `dig`, Firefox)
+* **Linux Target Stack (`AGH`):** AdGuard Home, LVM (`adg_vg` / `adg_lv`, RAID1, `ext4` mounted at `/adguardhome`), host firewall (`ufw`), `apt`
+* **Windows Target Stack (`WINSRV`):** Storage Spaces with Storage Tiers (SSD/HDD mirrored virtual disk formatted as ReFS `F:`), SMB file sharing, Windows Registry policy, package management via `Chocolatey` (7-Zip, `dig`, Firefox)
 * **Networking:** Shared VMware NAT subnet (`vmnet8`) providing Internet access and static inter-VM connectivity
