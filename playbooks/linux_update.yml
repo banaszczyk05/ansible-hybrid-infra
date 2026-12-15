@@ -1,0 +1,38 @@
+---
+- name: Bezpieczna aktualizacja pakietów na serwerze AdGuard Home
+  hosts: agh_linux
+  become: true
+  gather_facts: true
+  serial: 1
+
+  vars:
+    apt_cache_valid_time: 3600
+    apt_update_upgrade_mode: safe
+    reboot_timeout_seconds: 900
+
+  tasks:
+    - name: Sprawdzenie, czy system jest Debianem lub Ubuntu
+      ansible.builtin.assert:
+        that:
+          - ansible_os_family == "Debian"
+        fail_msg: "Ten playbook obsługuje systemy Debian/Ubuntu z menedżerem apt."
+
+    - name: Odświeżenie pamięci podręcznej apt i bezpieczna aktualizacja pakietów
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: "{{ apt_cache_valid_time }}"
+        upgrade: "{{ apt_update_upgrade_mode }}"
+        dpkg_options: "force-confdef,force-confold"
+
+    - name: Sprawdzenie, czy aktualizacje wymagają ponownego uruchomienia systemu
+      ansible.builtin.stat:
+        path: /var/run/reboot-required
+      register: linux_update_reboot_required
+
+    - name: Ponowne uruchomienie systemu po aktualizacji wymagającej restartu
+      ansible.builtin.reboot:
+        msg: "Restart po aktualizacji pakietów zarządzanej przez Ansible"
+        reboot_timeout: "{{ reboot_timeout_seconds }}"
+        connect_timeout: 10
+        post_reboot_delay: 15
+      when: linux_update_reboot_required.stat.exists

@@ -1,66 +1,243 @@
 ---
-- name: Konfiguracja puli dyskowej, tieringu i udziału sieciowego na Windows Server 2025
+- name: Konfiguracja Storage Spaces, udziału i Windows Server 2025
   hosts: winsrv_windows
+  gather_facts: false
   vars_files:
     - ../group_vars/all.yml
     - ../group_vars/windows.yml
 
   tasks:
-    - name: Utworzenie puli dyskowej z 4 nowych dysków oraz warstw SSD/HDD i dysku Mirror ReFS
+    - name: Utworzenie puli z czterech dysków i wirtualnego dysku Mirror z tierami
       ansible.windows.win_powershell:
         script: |
-          $ErrorActionPreference = "Stop"
+          $ErrorActionPreference = 'Stop'
+          $poolName = '{{ windows_storage_pool_name }}'
+          $vdName = '{{ windows_virtual_disk_name }}'
+          $ssdName = '{{ windows_ssd_tier_name }}'
+          $hddName = '{{ windows_hdd_tier_name }}'
+          $changed = $false
 
-          $poolName = "{{ windows_storage_pool_name }}"
-          $vdName = "{{ windows_virtual_disk_name }}"
-          $driveLetter = "{{ windows_drive_letter }}"
-          $folderPath = "{{ windows_share_folder }}"
-
-          # Pobierz wolne dyski fizyczne (niebędące dyskiem startowym/systemowym)
-          $disks = Get-PhysicalDisk | Where-Object {
-            $_.CanPool -eq $true -and $_.OperationalStatus -eq "OK"
+          $pool = Get-StoragePool -FriendlyName $poolName -ErrorAction SilentlyContinue
+          if (-not $pool) {
+            $disks = @(Get-PhysicalDisk | Where-Object { $_.CanPool -and $_.OperationalStatus -eq 'OK' })
+            if ($disks.Count -ne 4) {
+              throw "Oczekiwano dokładnie 4 nowych dysków do puli, znaleziono $($disks.Count)."
+            }
+            if (@($disks | Where-Object MediaType -eq 'SSD').Count -ne 2 -or
+                @($disks | Where-Object MediaType -eq 'HDD').Count -ne 2) {
+              throw 'Dyski muszą być rozpoznane jako dokładnie 2 SSD i 2 HDD. Sprawdź typy nośników w hypervisorze.'
+            }
+            $subsystem = Get-StorageSubSystem | Where-Object FriendlyName -Like 'Windows Storage*' | Select-Object -First 1
+            if (-not $subsystem) { throw 'Nie znaleziono lokalnego Windows Storage Subsystem.' }
+            New-StoragePool -FriendlyName $poolName -StorageSubSystemFriendlyName $subsystem.FriendlyName -PhysicalDisks $disks | Out-Null
+            $pool = Get-StoragePool -FriendlyName $poolName
+            $changed = $true
           }
 
-          if (-not (Get-StoragePool -FriendlyName $poolName -ErrorAction SilentlyContinue)) {
-            $subsystem = Get-StorageSubSystem -FriendlyName "Windows Storage*" | Select-Object -First 1
-            New-StoragePool -FriendlyName $poolName `
-              -StorageSubSystemFriendlyName $subsystem.FriendlyName `
-              -PhysicalDisks $disks | Out-Null
+          $poolDisks = @($pool | Get-PhysicalDisk)
+          if ($poolDisks.Count -ne 4 -or
+              @($poolDisks | Where-Object MediaType -eq 'SSD').Count -ne 2 -or
+              @($poolDisks | Where-Object MediaType -eq 'HDD').Count -ne 2) {
+            throw 'Istniejąca pula nie zawiera wymaganych 2 dysków SSD i 2 HDD.'
           }
 
-          $pool = Get-StoragePool -FriendlyName $poolName
-          $ssdTier = Get-StorageTier -StoragePool $pool -FriendlyName "{{ windows_ssd_tier_name }}" -ErrorAction SilentlyContinue
+          $ssdTier = Get-StorageTier -StoragePool $pool -ErrorAction SilentlyContinue | Where-Object FriendlyName -eq $ssdName
           if (-not $ssdTier) {
-            $ssdTier = New-StorageTier -StoragePool $pool -FriendlyName "{{ windows_ssd_tier_name }}" -MediaType SSD
+            $ssdTier = New-StorageTier -StoragePoolFriendlyName $poolName -FriendlyName $ssdName -MediaType SSD
+            $changed = $true
           }
-
-          $hddTier = Get-StorageTier -StoragePool $pool -FriendlyName "{{ windows_hdd_tier_name }}" -ErrorAction SilentlyContinue
+          $hddTier = Get-StorageTier -StoragePool $pool -ErrorAction SilentlyContinue | Where-Object FriendlyName -eq $hddName
           if (-not $hddTier) {
-            $hddTier = New-StorageTier -StoragePool $pool -FriendlyName "{{ windows_hdd_tier_name }}" -MediaType HDD
+            $hddTier = New-StorageTier -StoragePoolFriendlyName $poolName -FriendlyName $hddName -MediaType HDD
+            $changed = $true
           }
 
           $vd = Get-VirtualDisk -StoragePool $pool -FriendlyName $vdName -ErrorAction SilentlyContinue
           if (-not $vd) {
-            $maxSize = (Get-StoragePool -FriendlyName $poolName | Get-StoragePoolSize).SizeMaximum
-            $mirrorSize = [Math]::Floor($maxSize / 2)
-            $ssdSize = [Math]::Floor($mirrorSize / 2)
-            $hddSize = [Math]::Floor($mirrorSize / 2)
-
-            $vd = New-VirtualDisk -StoragePool $pool `
-              -FriendlyName $vdName `
-              -ResiliencySettingName "Mirror" `
-              -StorageTiers @($ssdTier, $hddTier) `
-              -StorageTierSizes @($ssdSize, $hddSize) `
-              -ProvisioningType Fixed
+            $ssdSize = (Get-StorageTierSupportedSize -FriendlyName $ssdTier.FriendlyName -ResiliencySettingName Mirror | Sort-Object TierSizeMax -Descending | Select-Object -First 1).TierSizeMax
+            $hddSize = (Get-StorageTierSupportedSize -FriendlyName $hddTier.FriendlyName -ResiliencySettingName Mirror | Sort-Object TierSizeMax -Descending | Select-Object -First 1).TierSizeMax
+            if (-not $ssdSize -or -not $hddSize) { throw 'Nie udało się wyznaczyć maksymalnego rozmiaru obu tierów Mirror.' }
+            New-VirtualDisk -StoragePoolFriendlyName $poolName -FriendlyName $vdName `
+              -ResiliencySettingName Mirror -ProvisioningType Fixed `
+              -StorageTiers @($ssdTier, $hddTier) -StorageTierSizes @([uint64]$ssdSize, [uint64]$hddSize) | Out-Null
+            $changed = $true
           }
 
+          $Ansible.Changed = $changed
+
+    - name: Inicjalizacja wirtualnego dysku, partycji F i systemu ReFS
+      ansible.windows.win_powershell:
+        script: |
+          $ErrorActionPreference = 'Stop'
+          $driveLetter = '{{ windows_drive_letter }}'
+          $vd = Get-VirtualDisk -FriendlyName '{{ windows_virtual_disk_name }}'
           $disk = $vd | Get-Disk
-          if ($disk.PartitionStyle -eq "RAW") {
-            Initialize-Disk -InputObject $disk -PartitionStyle GPT -PassThru |
-              New-Partition -DriveLetter $driveLetter -UseMaximumSize |
-              Format-Volume -FileSystem ReFS -NewFileSystemLabel "Projekty" -Confirm:$false | Out-Null
+          $changed = $false
+          if ($disk.PartitionStyle -eq 'RAW') {
+            $disk = Initialize-Disk -InputObject $disk -PartitionStyle GPT -PassThru
+            $changed = $true
+          }
+          $partition = Get-Partition -DiskNumber $disk.Number -ErrorAction SilentlyContinue | Where-Object DriveLetter -eq $driveLetter
+          if (-not $partition) {
+            if (Get-Volume -DriveLetter $driveLetter -ErrorAction SilentlyContinue) { throw "Litera $driveLetter`: jest już zajęta." }
+            $partition = New-Partition -DiskNumber $disk.Number -DriveLetter $driveLetter -UseMaximumSize
+            $changed = $true
+          }
+          $volume = Get-Volume -DriveLetter $driveLetter -ErrorAction SilentlyContinue
+          if (-not $volume -or $volume.FileSystem -ne 'ReFS') {
+            Format-Volume -Partition $partition -FileSystem ReFS -NewFileSystemLabel 'Projekty' -Confirm:$false | Out-Null
+            $changed = $true
+          }
+          $Ansible.Changed = $changed
+
+    - name: Codzienna optymalizacja tierów SSD/HDD dla woluminu F
+      community.windows.win_scheduled_task:
+        name: Optimize Storage Tiers F
+        description: Przenoszenie często używanych danych na tier SSD woluminu F
+        actions:
+          - path: C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe
+            arguments: -NoProfile -NonInteractive -Command "Optimize-Volume -DriveLetter {{ windows_drive_letter }} -TierOptimize"
+        triggers:
+          - type: daily
+            start_boundary: '2026-01-01T02:00:00'
+        username: SYSTEM
+        logon_type: service_account
+        run_level: highest
+        enabled: true
+        state: present
+
+    - name: Przemianowanie istniejących kont na identyfikatory bez spacji
+      ansible.windows.win_powershell:
+        script: |
+          $ErrorActionPreference = 'Stop'
+          $renames = @(
+            @{ Old = '{{ windows_users[0].legacy_username }}'; New = '{{ windows_users[0].username }}' },
+            @{ Old = '{{ windows_users[1].legacy_username }}'; New = '{{ windows_users[1].username }}' }
+          )
+          $changed = $false
+          foreach ($entry in $renames) {
+            $oldUser = Get-LocalUser -Name $entry.Old -ErrorAction SilentlyContinue
+            $newUser = Get-LocalUser -Name $entry.New -ErrorAction SilentlyContinue
+            if ($oldUser -and -not $newUser) {
+              Rename-LocalUser -Name $entry.Old -NewName $entry.New
+              $changed = $true
+            } elseif ($oldUser -and $newUser) {
+              throw "Istnieją równocześnie konta '$($entry.Old)' i '$($entry.New)'; sprawdź je przed dalszym uruchomieniem."
+            }
+          }
+          $Ansible.Changed = $changed
+
+    - name: Utworzenie lokalnych użytkowników
+      ansible.windows.win_user:
+        name: "{{ item.username }}"
+        fullname: "{{ item.fullname }}"
+        password: "{{ item.password }}"
+        state: present
+        password_never_expires: true
+      loop: "{{ windows_users }}"
+      no_log: true
+
+    - name: Utworzenie lokalnej grupy Kierownicy i dodanie użytkowników
+      ansible.windows.win_group:
+        name: "{{ windows_group_name }}"
+        description: Grupa z pełnym dostępem do udziału Projekty
+        members: "{{ windows_users | map(attribute='username') | list }}"
+        state: present
+
+    - name: Utworzenie katalogu udziału
+      ansible.windows.win_file:
+        path: "{{ windows_share_folder }}"
+        state: directory
+
+    - name: Wyłączenie dziedziczenia ACL i usunięcie odziedziczonych uprawnień
+      ansible.windows.win_acl_inheritance:
+        path: "{{ windows_share_folder }}"
+        state: absent
+        reorganize: false
+
+    - name: Przyznanie pełnych uprawnień NTFS administratorom systemu
+      ansible.windows.win_acl:
+        path: "{{ windows_share_folder }}"
+        user: BUILTIN\Administrators
+        rights: FullControl
+        type: allow
+        state: present
+        inherit: ContainerInherit, ObjectInherit
+        propagation: 'None'
+
+    - name: Przyznanie pełnych uprawnień NTFS grupie kierowników
+      ansible.windows.win_acl:
+        path: "{{ windows_share_folder }}"
+        user: "{{ windows_group_name }}"
+        rights: FullControl
+        type: allow
+        state: present
+        inherit: ContainerInherit, ObjectInherit
+        propagation: 'None'
+
+    - name: Przyznanie systemowi pełnych uprawnień NTFS
+      ansible.windows.win_acl:
+        path: "{{ windows_share_folder }}"
+        user: NT AUTHORITY\SYSTEM
+        rights: FullControl
+        type: allow
+        state: present
+        inherit: ContainerInherit, ObjectInherit
+        propagation: 'None'
+
+    - name: Utworzenie udziału SMB z dostępem tylko dla grupy i administratorów
+      ansible.windows.win_share:
+        name: "{{ windows_share_name }}"
+        path: "{{ windows_share_folder }}"
+        description: Projekty - dostęp dla Kierowników
+        full: "BUILTIN\Administrators,{{ windows_group_name }}"
+        read: ''
+        change: ''
+        state: present
+
+    - name: Instalacja Chocolatey
+      chocolatey.chocolatey.win_chocolatey:
+        name: chocolatey
+        state: present
+
+    - name: Instalacja 7-Zip, narzędzia dig i Firefox
+      chocolatey.chocolatey.win_chocolatey:
+        name: "{{ item }}"
+        state: present
+      loop:
+        - 7zip
+        - bind-toolsonly
+        - firefox
+
+    - name: Przygotowanie skryptu polityki drukarek dla zwykłych użytkowników
+      ansible.windows.win_file:
+        path: C:\ProgramData\Ansible
+        state: directory
+
+    - name: Zapis skryptu ustawiającego NoDeletePrinter w kontekście użytkownika
+      ansible.windows.win_copy:
+        dest: C:\ProgramData\Ansible\Set-NoDeletePrinter.ps1
+        content: |
+          $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+          $principal = [Security.Principal.WindowsPrincipal]::new($identity)
+          $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer'
+          if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+            if (Get-ItemProperty -Path $key -Name NoDeletePrinter -ErrorAction SilentlyContinue) {
+              Remove-ItemProperty -Path $key -Name NoDeletePrinter -ErrorAction SilentlyContinue
+            }
+          } else {
+            New-Item -Path $key -Force | Out-Null
+            New-ItemProperty -Path $key -Name NoDeletePrinter -PropertyType DWord -Value 1 -Force | Out-Null
           }
 
-          if (-not (Test-Path -Path $folderPath)) {
-            New-Item -Path $folderPath -ItemType Directory -Force | Out-Null
-          }
+    - name: Rejestracja polityki uruchamianej przy pierwszym logowaniu użytkownika
+      ansible.windows.win_regedit:
+        path: HKLM:\SOFTWARE\Microsoft\Active Setup\Installed Components\{A1D4B5A2-20C3-4E90-93CE-42BB9B1C54F8}
+        name: "{{ item.name }}"
+        data: "{{ item.data }}"
+        type: string
+        state: present
+      loop:
+        - { name: '(Default)', data: 'Ochrona ustawień drukarek użytkowników niebędących administratorami' }
+        - { name: 'StubPath', data: 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\ProgramData\Ansible\Set-NoDeletePrinter.ps1' }
+        - { name: 'Version', data: '1,0,0,0' }

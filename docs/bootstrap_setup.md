@@ -14,7 +14,7 @@ Poniższa lista opisuje jednorazowe czynności konfiguracyjne wykonywane po inst
 
 2. **Instalacja wymaganych kolekcji Ansible:**
    ```bash
-   ansible-galaxy collection install community.general ansible.posix ansible.windows
+   ansible-galaxy collection install community.general community.windows ansible.posix ansible.windows chocolatey.chocolatey
    ```
 
 3. **Przygotowanie katalogu na kopie zapasowe AdGuard Home (dla Playbooka 3):**

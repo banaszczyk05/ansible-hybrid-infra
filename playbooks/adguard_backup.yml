@@ -1,0 +1,92 @@
+---
+- name: Kopia zapasowa AdGuard Home na węźle Ansible
+  hosts: agh_linux
+  become: true
+  gather_facts: true
+  serial: 1
+  vars_files:
+    - ../group_vars/all.yml
+    - ../group_vars/linux.yml
+  vars:
+    backup_controller_dir: /opt/backups/adguardhome
+    backup_remote_archive: "/tmp/adguardhome-{{ inventory_hostname }}-{{ ansible_date_time.iso8601_basic_short }}.tar.gz"
+
+  tasks:
+    - name: Sprawdzenie katalogu instalacyjnego AdGuard Home
+      ansible.builtin.stat:
+        path: "{{ agh_install_dir }}"
+      register: agh_install_dir_stat
+
+    - name: Wymagaj istniejącej instalacji AdGuard Home
+      ansible.builtin.assert:
+        that:
+          - agh_install_dir_stat.stat.exists
+          - agh_install_dir_stat.stat.isdir
+        fail_msg: "Nie znaleziono katalogu {{ agh_install_dir }}; kopia nie została utworzona."
+
+    - name: Odczyt stanu usługi AdGuard Home
+      ansible.builtin.service_facts:
+
+    - name: Wymagaj zainstalowanej usługi AdGuard Home
+      ansible.builtin.assert:
+        that:
+          - "'AdGuardHome.service' in ansible_facts.services"
+        fail_msg: "Nie znaleziono usługi AdGuardHome; najpierw uruchom Playbook 1."
+
+    - name: Zapamiętanie, czy usługa działała przed kopią
+      ansible.builtin.set_fact:
+        agh_backup_service_was_running: "{{ ansible_facts.services['AdGuardHome.service'].state == 'running' }}"
+
+    - name: Przygotowanie prywatnego katalogu kopii na węźle Ansible
+      ansible.builtin.file:
+        path: "{{ backup_controller_dir }}"
+        state: directory
+        mode: "0700"
+      delegate_to: localhost
+      become: false
+
+    - name: Utworzenie i pobranie archiwum instalacji AdGuard Home
+      block:
+        - name: Zatrzymanie AdGuard Home na czas spójnej kopii
+          ansible.builtin.systemd:
+            name: AdGuardHome
+            state: stopped
+          when: agh_backup_service_was_running
+
+        - name: Spakowanie katalogu AdGuard Home
+          community.general.archive:
+            path: "{{ agh_install_dir }}"
+            dest: "{{ backup_remote_archive }}"
+            format: gz
+            force_archive: true
+
+        - name: Ograniczenie dostępu do archiwum tymczasowego
+          ansible.builtin.file:
+            path: "{{ backup_remote_archive }}"
+            mode: "0600"
+
+        - name: Skopiowanie archiwum na węzeł Ansible
+          ansible.builtin.fetch:
+            src: "{{ backup_remote_archive }}"
+            dest: "{{ backup_controller_dir }}/"
+            flat: true
+            validate_checksum: true
+
+        - name: Ograniczenie dostępu do kopii zapasowej
+          ansible.builtin.file:
+            path: "{{ backup_controller_dir }}/{{ backup_remote_archive | basename }}"
+            mode: "0600"
+          delegate_to: localhost
+          become: false
+
+      always:
+        - name: Ponowne uruchomienie AdGuard Home po próbie wykonania kopii
+          ansible.builtin.systemd:
+            name: AdGuardHome
+            state: started
+          when: agh_backup_service_was_running
+
+        - name: Usunięcie archiwum tymczasowego z serwera AdGuard Home
+          ansible.builtin.file:
+            path: "{{ backup_remote_archive }}"
+            state: absent
