@@ -1,0 +1,6 @@
+student_surname_lower: "banaszczyk"
+student_surname_title: "Banaszczyk"
+ansible_controller_name: "Ansible_Banaszczyk"
+agh_host_name: "AGH_Banaszczyk"
+winsrv_host_name: "WINSRV_Banaszczyk"
+win11_client_name: "Win11_Banaszczyk"

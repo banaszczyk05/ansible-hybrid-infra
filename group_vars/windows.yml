@@ -1,0 +1,14 @@
+windows_group_name: "Kierownicy_Banaszczyk"
+windows_share_name: "Projekty_Banaszczyk"
+windows_drive_letter: "F"
+windows_share_folder: "F:\\Projekty"
+windows_storage_pool_name: "StoragePool_Banaszczyk"
+windows_virtual_disk_name: "VD_Projekty_Banaszczyk"
+windows_ssd_tier_name: "Tier_SSD"
+windows_hdd_tier_name: "Tier_HDD"
+
+windows_users:
+  - name: "Jan Kowalski"
+    password: "{{ vault_mark_password | default('Zaq12wsx!') }}"
+  - name: "Anna Nowak"
+    password: "{{ vault_jacek_password | default('Zaq12wsx!') }}"

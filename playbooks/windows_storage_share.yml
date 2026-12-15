@@ -1,0 +1,66 @@
+---
+- name: Konfiguracja puli dyskowej, tieringu i udziału sieciowego na Windows Server 2025
+  hosts: winsrv_windows
+  vars_files:
+    - ../group_vars/all.yml
+    - ../group_vars/windows.yml
+
+  tasks:
+    - name: Utworzenie puli dyskowej z 4 nowych dysków oraz warstw SSD/HDD i dysku Mirror ReFS
+      ansible.windows.win_powershell:
+        script: |
+          $ErrorActionPreference = "Stop"
+
+          $poolName = "{{ windows_storage_pool_name }}"
+          $vdName = "{{ windows_virtual_disk_name }}"
+          $driveLetter = "{{ windows_drive_letter }}"
+          $folderPath = "{{ windows_share_folder }}"
+
+          # Pobierz wolne dyski fizyczne (niebędące dyskiem startowym/systemowym)
+          $disks = Get-PhysicalDisk | Where-Object {
+            $_.CanPool -eq $true -and $_.OperationalStatus -eq "OK"
+          }
+
+          if (-not (Get-StoragePool -FriendlyName $poolName -ErrorAction SilentlyContinue)) {
+            $subsystem = Get-StorageSubSystem -FriendlyName "Windows Storage*" | Select-Object -First 1
+            New-StoragePool -FriendlyName $poolName `
+              -StorageSubSystemFriendlyName $subsystem.FriendlyName `
+              -PhysicalDisks $disks | Out-Null
+          }
+
+          $pool = Get-StoragePool -FriendlyName $poolName
+          $ssdTier = Get-StorageTier -StoragePool $pool -FriendlyName "{{ windows_ssd_tier_name }}" -ErrorAction SilentlyContinue
+          if (-not $ssdTier) {
+            $ssdTier = New-StorageTier -StoragePool $pool -FriendlyName "{{ windows_ssd_tier_name }}" -MediaType SSD
+          }
+
+          $hddTier = Get-StorageTier -StoragePool $pool -FriendlyName "{{ windows_hdd_tier_name }}" -ErrorAction SilentlyContinue
+          if (-not $hddTier) {
+            $hddTier = New-StorageTier -StoragePool $pool -FriendlyName "{{ windows_hdd_tier_name }}" -MediaType HDD
+          }
+
+          $vd = Get-VirtualDisk -StoragePool $pool -FriendlyName $vdName -ErrorAction SilentlyContinue
+          if (-not $vd) {
+            $maxSize = (Get-StoragePool -FriendlyName $poolName | Get-StoragePoolSize).SizeMaximum
+            $mirrorSize = [Math]::Floor($maxSize / 2)
+            $ssdSize = [Math]::Floor($mirrorSize / 2)
+            $hddSize = [Math]::Floor($mirrorSize / 2)
+
+            $vd = New-VirtualDisk -StoragePool $pool `
+              -FriendlyName $vdName `
+              -ResiliencySettingName "Mirror" `
+              -StorageTiers @($ssdTier, $hddTier) `
+              -StorageTierSizes @($ssdSize, $hddSize) `
+              -ProvisioningType Fixed
+          }
+
+          $disk = $vd | Get-Disk
+          if ($disk.PartitionStyle -eq "RAW") {
+            Initialize-Disk -InputObject $disk -PartitionStyle GPT -PassThru |
+              New-Partition -DriveLetter $driveLetter -UseMaximumSize |
+              Format-Volume -FileSystem ReFS -NewFileSystemLabel "Projekty" -Confirm:$false | Out-Null
+          }
+
+          if (-not (Test-Path -Path $folderPath)) {
+            New-Item -Path $folderPath -ItemType Directory -Force | Out-Null
+          }

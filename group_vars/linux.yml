@@ -1,0 +1,27 @@
+ansible_become: true
+ansible_become_method: sudo
+
+# Debian 13 - LVM RAID1 pod AdGuard Home
+agh_lvm_disks:
+  - "/dev/sdb"
+  - "/dev/sdc"
+agh_vg_name: "adg_vg"
+agh_lv_name: "adg_lv"
+agh_mount_dir: "/adguardhome"
+agh_fs_type: "ext4"
+
+# Zapora UFW i sieć
+agh_allowed_ssh_subnet: "192.168.0.0/24"
+agh_ufw_ports:
+  - { port: "53", proto: "tcp", comment: "AdGuard Home DNS TCP" }
+  - { port: "53", proto: "udp", comment: "AdGuard Home DNS UDP" }
+  - { port: "3000", proto: "tcp", comment: "AdGuard Home initial setup / web UI" }
+  - { port: "80", proto: "tcp", comment: "AdGuard Home HTTP" }
+  - { port: "443", proto: "tcp", comment: "AdGuard Home HTTPS / DoH" }
+  - { port: "853", proto: "tcp", comment: "AdGuard Home DNS-over-TLS" }
+  - { port: "784", proto: "udp", comment: "AdGuard Home DNS-over-QUIC" }
+
+# Instalacja AdGuard Home
+agh_install_dir: "/adguardhome"
+agh_binary_path: "/adguardhome/AdGuardHome/AdGuardHome"
+agh_archive_url: "https://static.adguard.net/adguardhome/release/AdGuardHome_linux_amd64.tar.gz"

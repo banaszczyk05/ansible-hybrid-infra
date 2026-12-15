@@ -1,0 +1,115 @@
+---
+- name: Instalacja i konfiguracja AdGuard Home na Debian 13
+  hosts: agh_linux
+  become: true
+  vars_files:
+    - ../group_vars/all.yml
+    - ../group_vars/linux.yml
+
+  tasks:
+    - name: Instalacja pakietów wymaganych do LVM, zapory UFW oraz pobrania AdGuard Home
+      ansible.builtin.apt:
+        name:
+          - lvm2
+          - e2fsprogs
+          - ufw
+          - curl
+          - tar
+        state: present
+        update_cache: true
+
+    - name: Utworzenie grupy woluminów LVM (PV + VG) na wskazanych dyskach
+      community.general.lvg:
+        vg: "{{ agh_vg_name }}"
+        pvs: "{{ agh_lvm_disks }}"
+        pesize: "4M"
+
+    - name: Utworzenie woluminu logicznego (LV) RAID1 zajmującego całą grupę
+      community.general.lvol:
+        vg: "{{ agh_vg_name }}"
+        lv: "{{ agh_lv_name }}"
+        size: "100%FREE"
+        opts: "--type raid1 -m 1"
+
+    - name: Formatowanie woluminu logicznego systemem plików ext4
+      community.general.filesystem:
+        fstype: "{{ agh_fs_type }}"
+        dev: "/dev/{{ agh_vg_name }}/{{ agh_lv_name }}"
+        state: present
+
+    - name: Utworzenie katalogu docelowego /adguardhome
+      ansible.builtin.file:
+        path: "{{ agh_install_dir }}"
+        state: directory
+        mode: "0755"
+
+    - name: Zamontowanie woluminu logicznego w /adguardhome i wpis do /etc/fstab
+      ansible.posix.mount:
+        path: "{{ agh_install_dir }}"
+        src: "/dev/{{ agh_vg_name }}/{{ agh_lv_name }}"
+        fstype: "{{ agh_fs_type }}"
+        opts: "defaults"
+        state: mounted
+
+    - name: Sprawdzenie, czy AdGuard Home jest już zainstalowany
+      ansible.builtin.stat:
+        path: "{{ agh_binary_path }}"
+      register: agh_bin_stat
+
+    - name: Pobranie archiwum AdGuard Home dla Linux amd64
+      ansible.builtin.get_url:
+        url: "{{ agh_archive_url }}"
+        dest: "/tmp/AdGuardHome_linux_amd64.tar.gz"
+        mode: "0644"
+      when: not agh_bin_stat.stat.exists
+
+    - name: Rozpakowanie archiwum AdGuard Home do /adguardhome
+      ansible.builtin.unarchive:
+        src: "/tmp/AdGuardHome_linux_amd64.tar.gz"
+        dest: "{{ agh_install_dir }}"
+        remote_src: true
+      when: not agh_bin_stat.stat.exists
+
+    - name: Instalacja usługi systemowej AdGuard Home
+      ansible.builtin.command:
+        cmd: "{{ agh_binary_path }} -s install"
+      when: not agh_bin_stat.stat.exists
+
+    - name: Uruchomienie i włączenie usługi AdGuardHome przy starcie systemu
+      ansible.builtin.systemd:
+        name: AdGuardHome
+        state: started
+        enabled: true
+
+    - name: Domyślne polityki UFW (blokada przychodzącego, zezwolenie na wychodzący)
+      community.general.ufw:
+        direction: "{{ item.direction }}"
+        policy: "{{ item.policy }}"
+      loop:
+        - { direction: "incoming", policy: "deny" }
+        - { direction: "outgoing", policy: "allow" }
+
+    - name: Zezwolenie na SSH z podsieci lokalnej
+      community.general.ufw:
+        rule: allow
+        port: "22"
+        proto: tcp
+        src: "{{ agh_allowed_ssh_subnet }}"
+        comment: "SSH access from local network"
+
+    - name: Zezwolenie na porty wymagane przez AdGuard Home
+      community.general.ufw:
+        rule: allow
+        port: "{{ item.port }}"
+        proto: "{{ item.proto }}"
+        comment: "{{ item.comment }}"
+      loop: "{{ agh_ufw_ports }}"
+
+    - name: Włączenie zapory UFW przy starcie systemu
+      community.general.ufw:
+        state: enabled
+
+    - name: Usunięcie tymczasowego archiwum AdGuard Home
+      ansible.builtin.file:
+        path: "/tmp/AdGuardHome_linux_amd64.tar.gz"
+        state: absent
