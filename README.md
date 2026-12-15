@@ -15,10 +15,10 @@ Infrastructure as Code (IaC) lab automating Linux (AdGuard Home, LVM, backups) a
 
 | VM Name | Role | Operating System | Allocated Resources | Extra Storage |
 | :--- | :--- | :--- | :--- | :--- |
-| `Ansible_{surname}` | Control node (Ansible + Semaphore UI) | Debian 13 / Ubuntu Server | 2 vCPU, 1.5 GB RAM, 20 GB | — |
-| `AGH_{surname}` | DNS / Ad-blocking server | Debian 13 / Ubuntu Server | 2 vCPU, 1 GB RAM, 15 GB | 2× 20 GB (LVM RAID1) |
-| `WINSRV_{surname}` | File & storage server | Windows Server 2025 (Desktop Experience) | 2 vCPU, 3.5 GB RAM, 40 GB | 2× 20 GB SSD + 2× 20 GB HDD |
-| `Win11_{surname}` | Verification client | Windows 11 | 2 vCPU, 4 GB RAM, 45 GB | — |
+| `Ansible_Banaszczyk` | Control node (Ansible + Semaphore UI) | Debian 13 / Ubuntu Server | 2 vCPU, 1.5 GB RAM, 20 GB | — |
+| `AGH_Banaszczyk` | DNS / Ad-blocking server | Debian 13 / Ubuntu Server | 2 vCPU, 1 GB RAM, 15 GB | 2× 20 GB (LVM RAID1) |
+| `WINSRV_Banaszczyk` | File & storage server | Windows Server 2025 (Desktop Experience) | 2 vCPU, 3.5 GB RAM, 40 GB | 2× 20 GB SSD + 2× 20 GB HDD |
+| `Win11_Banaszczyk` | Verification client | Windows 11 | 2 vCPU, 4 GB RAM, 45 GB | — |
 | `Linux_Test` | Update & backup restore testing | Debian 13 / Ubuntu Server (Linked Clone) | 1 vCPU, 1 GB RAM | — |
 
 ## Software Stack
