@@ -1,1 +1,2 @@
 VMware-Workstation-Full-26H2-25993741.x86_64.bundle
+debian-13.8.0-amd64-netinst.iso
