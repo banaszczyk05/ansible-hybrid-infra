@@ -1,4 +1,4 @@
 VMware-Workstation-Full-26H2-25993741.x86_64.bundle
 debian-13.8.0-amd64-netinst.iso
 Windows11_Client_x64_en-us_26300_9457.iso
-26100.32230.260111-0550.lt_release_svc_refresh_SERVER_EVAL_x64FRE_en-us
+26100.32230.260111-0550.lt_release_svc_refresh_SERVER_EVAL_x64FRE_en-us.iso
